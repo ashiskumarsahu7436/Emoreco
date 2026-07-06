@@ -4,8 +4,7 @@ A full-stack voice emotion recognition platform built with React, Node.js, and P
 
 > Built to explore where speech AI meets behavioral psychology: real-time transcription, acoustic emotion extraction from vocal patterns, and LLM-generated psychological insight — all from a single audio recording.
 
-https://github.com/ashiskumarsahu7436/Emoreco/issues/9#issue-4821749337
-
+<img width="1920" height="1977" alt="Image" src="https://github.com/user-attachments/assets/2a1b57e4-a690-4223-bef5-8c7c2ee0a2c3" />
 ---
 
 ## What It Does
