@@ -1,3 +1,23 @@
+// ============================================================
+// client/src/App.jsx — Root component and client-side routing
+//
+// Wraps the whole app in React Router and renders:
+//   - Header (always visible, contains nav + guest button)
+//   - The page matching the current URL path
+//   - Footer (always visible)
+//
+// Route map:
+//   /            → Home (landing page, redirects to /dashboard if logged in)
+//   /login       → Login
+//   /signup      → Signup
+//   /dashboard   → Dashboard (record / upload + recent activity)
+//   /spaces      → Spaces (manage named groups of analyses)
+//   /history     → History (full analysis list with filters)
+//   /analysis/:id → Analysis (detail view for a single analysis)
+//   /settings    → Settings (profile, privacy, password)
+//   /record      → NewRecording (full-screen recording studio)
+// ============================================================
+
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
 import Header from './components/Header'
 import Footer from './components/Footer'

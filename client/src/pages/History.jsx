@@ -1,8 +1,22 @@
+// ============================================================
+// client/src/pages/History.jsx — Analysis history list
+//
+// Shows all of the user's past analyses in a paginated table.
+// Can be filtered to a single space via ?space=<id> in the URL.
+//
+// Features:
+//   - Text search across emotion text, language, and file path
+//   - Filter tabs: All | Recordings | Uploads | Positive | Negative
+//   - Client-side pagination (7 rows per page)
+//   - Click any row to open the full Analysis page
+// ============================================================
+
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
 import './History.css'
 
+// Colour map for emotion dots in the table — matched by keyword substring
 const EMOTION_COLORS = {
   joy: '#22c55e', calm: '#f59e0b', neutral: '#a855f7',
   anxiety: '#ef4444', stress: '#ef4444', anger: '#dc2626',
@@ -13,6 +27,9 @@ const EMOTION_COLORS = {
   confused: '#f97316', hopeful: '#22c55e', worried: '#ef4444',
 }
 
+// Keywords used by classifySentiment to detect positive sentiment from
+// the free-text primary_emotion field when the structured positivity
+// field from Behavioral Signals is not available.
 const POSITIVE_TEXT_KEYWORDS = [
   'joy', 'happy', 'happiness', 'calm', 'excited', 'excitement', 'hopeful',
   'positive', 'pleased', 'delight', 'enthusiastic', 'optimistic', 'content',
@@ -25,6 +42,9 @@ const NEGATIVE_TEXT_KEYWORDS = [
   'grief', 'despair', 'heavy', 'overwhelmed', 'tense', 'nervous'
 ]
 
+// Classifies an analysis as 'positive', 'negative', or 'neutral'.
+// Prefers the structured dominantPositivity field from Behavioral Signals;
+// falls back to keyword scanning of the AI-generated primary_emotion text.
 function classifySentiment(analysis) {
   const beh = analysis.hume_emotions
   if (beh) {
@@ -40,6 +60,9 @@ function classifySentiment(analysis) {
   return 'neutral'
 }
 
+// Detects whether an analysis came from a file upload vs a microphone recording.
+// The audio_path field is prefixed with "upload:" or "mic:" when saved.
+// For older rows without a prefix, the file extension is used as a heuristic.
 function isUpload(audioPath) {
   if (!audioPath) return false
   if (audioPath.startsWith('upload:')) return true
@@ -48,6 +71,7 @@ function isUpload(audioPath) {
   return /\.(mp3|m4a|ogg|flac|aac|aiff|opus)$/i.test(name)
 }
 
+// Returns a CSS colour for the emotion dot based on substring matching
 function getEmotionColor(emotion) {
   if (!emotion) return '#71717a'
   const lower = (emotion || '').toLowerCase()
@@ -57,6 +81,7 @@ function getEmotionColor(emotion) {
   return '#71717a'
 }
 
+// Converts a date string to a short relative label (e.g. "3h ago", "Yesterday")
 function getTimeAgo(dateStr) {
   if (!dateStr) return '—'
   const diff = Date.now() - new Date(dateStr)
@@ -72,6 +97,8 @@ function getTimeAgo(dateStr) {
   return `${weeks}w ago`
 }
 
+// Extracts the original filename from the audio_path, stripping any
+// "mic:" / "upload:" prefix added at save time. Falls back to "Recording #NNN".
 function getDisplayName(analysis, index) {
   const fallback = `Recording #${String(index + 1).padStart(3, '0')}`
   if (!analysis.audio_path) return fallback
@@ -83,12 +110,13 @@ function getDisplayName(analysis, index) {
   return file || fallback
 }
 
-const PAGE_SIZE = 7
+const PAGE_SIZE = 7  // rows shown per page
 const FILTERS = ['All', 'Recordings', 'Uploads', 'Positive', 'Negative']
 
 export default function History() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  // If opened from a Space card, filter to that space's analyses
   const spaceId = searchParams.get('space')
 
   const [analyses, setAnalyses] = useState([])
@@ -103,6 +131,7 @@ export default function History() {
     fetchHistory()
   }, [navigate, spaceId])
 
+  // Fetches history, optionally scoped to a space via the query string
   const fetchHistory = async () => {
     setLoading(true)
     try {
@@ -118,7 +147,7 @@ export default function History() {
   }
 
   const deleteAnalysis = async (e, id) => {
-    e.stopPropagation()
+    e.stopPropagation() // prevent the row click from navigating to the analysis
     if (!confirm('Delete this analysis?')) return
     try {
       const token = localStorage.getItem('token')
@@ -127,6 +156,8 @@ export default function History() {
     } catch { alert('Failed to delete analysis') }
   }
 
+  // Apply search and filter client-side with useMemo so it only recalculates
+  // when the source data or active filters actually change
   const filtered = useMemo(() => {
     let list = analyses
     if (search.trim()) {
@@ -144,9 +175,11 @@ export default function History() {
     return list
   }, [analyses, search, activeFilter])
 
+  // Pagination: slice the filtered list for the current page
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
+  // Reset to page 1 whenever the filter or search changes
   const handleFilter = (f) => { setActiveFilter(f); setPage(1) }
   const handleSearch = (e) => { setSearch(e.target.value); setPage(1) }
 
@@ -231,6 +264,7 @@ export default function History() {
                 return (
                   <tr key={analysis.id} className="htable-row" onClick={() => navigate(`/analysis/${analysis.id}`)}>
                     <td className="htd-recording">
+                      {/* Icon differs based on source type (mic vs upload) */}
                       <div className={`recording-icon ${upload ? 'upload' : 'mic'}`}>
                         {upload ? (
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -249,8 +283,9 @@ export default function History() {
                         <span className="recording-meta">{lang} · {upload ? 'Upload' : 'Recording'}</span>
                       </div>
                     </td>
-                    <td className="htd-duration">—</td>
+                    <td className="htd-duration">—</td>{/* Duration not stored in DB */}
                     <td className="htd-emotion">
+                      {/* Coloured pill with a dot; colour injected via CSS custom property */}
                       <span className="emotion-pill" style={{ '--dot': color }}>
                         <span className="epill-dot" />
                         {capFirst(emotion)}
@@ -275,11 +310,13 @@ export default function History() {
         <span className="history-showing">
           Showing {paginated.length} of {filtered.length} {filtered.length === 1 ? 'analysis' : 'analyses'}
         </span>
+        {/* Pagination controls — only shown when there is more than one page */}
         {totalPages > 1 && (
           <div className="history-pagination">
             <button className="page-btn nav-btn" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
+            {/* Show up to 5 page number buttons, sliding the window as the user navigates */}
             {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
               const p = totalPages <= 5 ? i + 1 : page <= 3 ? i + 1 : page >= totalPages - 2 ? totalPages - 4 + i : page - 2 + i
               return (

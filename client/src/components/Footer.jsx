@@ -1,3 +1,9 @@
+// ============================================================
+// client/src/components/Footer.jsx — Site-wide footer
+//
+// Simple branding strip rendered at the bottom of every page.
+// ============================================================
+
 import { AudioWaveform } from 'lucide-react'
 import './Footer.css'
 

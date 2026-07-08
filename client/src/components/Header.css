@@ -96,6 +96,49 @@
   box-shadow: 0 4px 16px rgba(59, 130, 246, 0.35);
 }
 
+/* ── Guest button wrapper ── */
+.guest-btn-wrap {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 32px;
+}
+
+.guest-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 20px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #5b21b6 0%, #7c3aed 50%, #4f46e5 100%);
+  color: #ede9fe;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  letter-spacing: 0.015em;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 0 18px rgba(124, 58, 237, 0.45), 0 2px 8px rgba(0,0,0,0.4);
+  transition: all 0.2s ease;
+}
+
+.guest-bar-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #6d28d9 0%, #8b5cf6 50%, #6366f1 100%);
+  box-shadow: 0 0 28px rgba(139, 92, 246, 0.65), 0 4px 12px rgba(0,0,0,0.4);
+  transform: translateY(-1px);
+  color: #fff;
+}
+
+.guest-bar-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.guest-bar-icon {
+  color: #c4b5fd;
+  flex-shrink: 0;
+}
+
 .sign-out-btn {
   background: transparent;
   color: var(--text-muted);

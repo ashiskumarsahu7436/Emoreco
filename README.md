@@ -45,7 +45,7 @@ EMORECO lets users record or upload audio and receive a deep, AI-generated psych
 | `express` | 4.18 | HTTP server (port 3000) |
 | `pg` | 8.11 | PostgreSQL driver (node-postgres) |
 | `@deepgram/sdk` | 3.4 | Speech-to-text — `nova-2` model, `smart_format`, auto `detect_language` (30+ languages) |
-| `groq-sdk` | 0.3 | LLM completions — `llama-3.3-70b-versatile` for emotion summaries, detailed analysis, and AI chat |
+| `groq-sdk` | 0.3 | LLM completions — `qwen3-32b` for emotion summaries, detailed analysis, and AI chat |
 | `axios` | 1.6 | HTTP client used inside the analysis controller for Behavioral Signals polling |
 | `multer` | 1.4 | Multipart audio file upload (`uploads/` temp dir, 50 MB limit) |
 | `pdfkit` | 0.14 | PDF report generation streamed directly to the HTTP response — no temp file written |
@@ -62,7 +62,7 @@ EMORECO lets users record or upload audio and receive a deep, AI-generated psych
 | **Supabase** | Managed PostgreSQL database — connected via `pg` Pool with `ssl: { rejectUnauthorized: false }` for non-local connections |
 | **Deepgram** | Speech-to-text transcription — returns the transcript text and the auto-detected language code |
 | **Behavioral Signals v5** | Acoustic voice analysis — submit audio → poll for completion → fetch flat-array results with utterance-level labels for 11 behavioral tasks |
-| **Groq** | LLM inference for primary emotion summary (temp 0.7, 200 tokens), detailed psychological analysis (temp 0.8, 800 tokens), and AI chat (temp 0.7, 500 tokens) |
+| **Groq** | LLM inference via `qwen3-32b` for primary emotion summary (temp 0.7, 200 tokens), detailed psychological analysis (temp 0.8, 800 tokens), and AI chat (temp 0.7, 500 tokens) |
 | **Render** | Hosting — Express serves the compiled React build from `client/dist` in production; no separate static host needed |
 
 ---
@@ -82,12 +82,11 @@ emoreco/
 │   │   └── DB init + server start        lines 49–63    (initDb() then app.listen on PORT)
 │   │
 │   ├── config/
-│   │   └── database.js                   # pg Pool, schema initialization, SQL query helpers (78 lines)
-│   │       ├── Pool + SSL config          lines 1–8      (SSL auto-disabled for localhost)
-│   │       ├── initDb()                   lines 10–47    (CREATE TABLE IF NOT EXISTS: users, spaces, analyses + 3 indexes)
-│   │       ├── query / getOne / getAll    lines 49–62    (thin wrappers around pool.query)
-│   │       ├── run()                      lines 64–71    (auto-appends RETURNING id to INSERTs; returns { lastInsertRowid, changes })
-│   │       └── toPositional()             lines 73–76    (converts ? placeholders to $1, $2… for pg)
+│   │   └── database.js                   # pg Pool, schema initialization, native PostgreSQL query helpers
+│   │       ├── Pool + SSL config          (SSL auto-disabled for localhost, required for Supabase)
+│   │       ├── initDb()                   (CREATE TABLE IF NOT EXISTS: users, spaces, analyses, speaker_profiles + indexes)
+│   │       ├── query / getOne / getAll    (thin wrappers around pool.query using $1, $2… positional params)
+│   │       └── run()                      (auto-appends RETURNING id to INSERTs; returns { lastInsertRowid, changes })
 │   │
 │   ├── middleware/
 │   │   └── auth.js                       # JWT guard: reads Bearer token → jwt.verify → attaches req.user = { userId, email } → 401/403 on failure
@@ -170,9 +169,6 @@ Multer saves temp files without a file extension (e.g. `uploads/a3f2bc91d...`). 
 
 ### Space History as LLM Context (`analyzeAudio` lines 63–87)
 When an analysis is submitted to a Space, the controller fetches the 5 most recent prior analyses in that Space before calling Groq. The primary emotion prompt receives all 5 as a numbered list of past summaries. The detailed analysis prompt receives the 2 most recent (each truncated to 200 chars). This gives the model enough longitudinal context to comment on emotional patterns without exhausting the token budget.
-
-### `?` → `$N` SQL Adapter (`database.js` lines 73–76)
-The codebase originally used SQLite (which uses `?` for parameters). All SQL strings across the project still use `?`. The `toPositional()` function converts them to `$1, $2, …` using a closure counter before every `pg` query — so the migration to PostgreSQL required zero changes to any query string.
 
 ### JWT Over Sessions
 Auth uses stateless JWT tokens (30-day expiry, signed with `JWT_SECRET`) stored by the client in `localStorage`. This removes the need for a session table or Redis store, which simplifies Render deployment: no extra service, no session migration, no sticky sessions.

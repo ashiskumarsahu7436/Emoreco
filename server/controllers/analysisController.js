@@ -1,3 +1,25 @@
+// ============================================================
+// server/controllers/analysisController.js
+//
+// Contains the three main controller functions:
+//
+//   analyzeAudio   — orchestrates the full pipeline:
+//                    1. Deepgram transcription (speech-to-text)
+//                    2. Behavioral Signals emotion analysis (voice AI)
+//                    3. Speaker auto-matching via cosine similarity
+//                    4. Groq primary emotion summary (2-3 sentences)
+//                    5. Groq detailed psychological analysis (paragraph)
+//                    6. Save result to database
+//
+//   chatWithAI     — answers follow-up questions about a saved analysis
+//                    using the full voice profile + conversation history
+//                    as context for the Groq model.
+//
+//   generatePDF    — builds a formatted PDF report with pdfkit
+//                    (server-side). The frontend also has a separate
+//                    client-side PDF path using jspdf + html2canvas.
+// ============================================================
+
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
@@ -7,6 +29,10 @@ import axios from 'axios'
 import PDFDocument from 'pdfkit'
 import { getOne, getAll, run } from '../config/database.js'
 
+// Measures how similar two voice embedding vectors are.
+// Returns a value between 0 (completely different) and 1 (identical).
+// Used to match a new recording's speaker against saved speaker profiles.
+// A threshold of 0.85 is used elsewhere as the auto-match cutoff.
 function cosineSimilarity(a, b) {
   if (!a || !b || a.length !== b.length) return 0
   let dot = 0, normA = 0, normB = 0
@@ -77,7 +103,7 @@ export const analyzeAudio = async (req, res) => {
     if (behavioral.speakerEmbedding) {
       try {
         const profiles = await getAll(
-          'SELECT * FROM speaker_profiles WHERE user_id = ? AND embedding IS NOT NULL',
+          'SELECT * FROM speaker_profiles WHERE user_id = $1 AND embedding IS NOT NULL',
           [req.user.userId]
         )
         for (const profile of profiles) {
@@ -104,7 +130,7 @@ export const analyzeAudio = async (req, res) => {
       spaceHistory = await getAll(`
         SELECT transcription, primary_emotion, detailed_analysis
         FROM analyses
-        WHERE space_id = ?
+        WHERE space_id = $1
         ORDER BY created_at DESC
         LIMIT 5
       `, [finalSpaceId])
@@ -129,7 +155,7 @@ export const analyzeAudio = async (req, res) => {
       INSERT INTO analyses (
         user_id, space_id, audio_path, transcription, language,
         hume_emotions, primary_emotion, detailed_analysis
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     `, [
       req.user.userId,
       finalSpaceId,
@@ -535,7 +561,7 @@ export const chatWithAI = async (req, res) => {
     const { message } = req.body
 
     const analysis = await getOne(
-      'SELECT * FROM analyses WHERE id = ? AND user_id = ?',
+      'SELECT * FROM analyses WHERE id = $1 AND user_id = $2',
       [id, req.user.userId]
     )
 
@@ -588,7 +614,7 @@ Provide a helpful, insightful answer based on the analysis and voice profile dat
     chatHistory.push({ role: 'assistant', content: aiResponse })
 
     await run(
-      'UPDATE analyses SET chat_history = ? WHERE id = ?',
+      'UPDATE analyses SET chat_history = $1 WHERE id = $2',
       [JSON.stringify(chatHistory), id]
     )
 
@@ -608,7 +634,7 @@ export const generatePDF = async (req, res) => {
       SELECT a.*, s.name as space_name
       FROM analyses a
       LEFT JOIN spaces s ON a.space_id = s.id
-      WHERE a.id = ? AND a.user_id = ?
+      WHERE a.id = $1 AND a.user_id = $2
     `, [id, req.user.userId])
 
     if (!analysis) {
