@@ -1,3 +1,11 @@
+// ============================================================
+// client/src/pages/Login.jsx — Sign-in page
+//
+// Handles email + password authentication.
+// On success, stores the JWT and user object in localStorage and
+// navigates to /dashboard (page reload re-initialises all state).
+// ============================================================
+
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import axios from 'axios'
@@ -14,10 +22,12 @@ function Login() {
   const navigate = useNavigate()
   const [formData, setFormData] = useState({ email: '', password: '' })
   const [remember, setRemember] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
+  const [showPassword, setShowPassword] = useState(false) // toggles plain text vs ••••
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
+  // Submits the login form, stores credentials on success, and redirects.
+  // A full page reload is used so all components re-read the new auth state.
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
@@ -49,7 +59,7 @@ function Login() {
           {/* Content */}
           <div className="login-card-content">
 
-            {/* Google button */}
+            {/* Google OAuth button — UI placeholder, not yet wired up */}
             <button type="button" className="google-btn">
               <svg className="google-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                 <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.86c2.26-2.09 3.56-5.17 3.56-8.87z"/>
@@ -67,6 +77,7 @@ function Login() {
               <div className="divider-line" />
             </div>
 
+            {/* Inline error message from the API */}
             {error && <div className="login-error">{error}</div>}
 
             <form onSubmit={handleSubmit} className="login-form">
@@ -88,7 +99,7 @@ function Login() {
                 </div>
               </div>
 
-              {/* Password */}
+              {/* Password — eye button toggles visibility */}
               <div className="field-group">
                 <div className="password-label-row">
                   <label htmlFor="password" className="field-label">Password</label>
@@ -117,7 +128,7 @@ function Login() {
                 </div>
               </div>
 
-              {/* Remember me */}
+              {/* Remember me checkbox — stored locally but not yet used to extend session */}
               <div className="remember-row">
                 <input
                   type="checkbox"

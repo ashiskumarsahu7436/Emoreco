@@ -1,3 +1,16 @@
+// ============================================================
+// client/src/pages/Home.jsx — Public landing page
+//
+// Shown to visitors who are not logged in.
+// If a logged-in user lands here (e.g. they navigate to /),
+// they are immediately redirected to /dashboard.
+//
+// Sections:
+//   Hero     — headline, CTA buttons, key stats
+//   Features — three feature cards
+//   CTA      — bottom call-to-action to sign up
+// ============================================================
+
 import { useNavigate } from 'react-router-dom'
 import { useEffect } from 'react'
 import {
@@ -13,6 +26,8 @@ import './Home.css'
 function Home() {
   const navigate = useNavigate()
 
+  // If a JWT is already stored, skip the landing page and go straight
+  // to the dashboard. This handles both normal login and guest sessions.
   useEffect(() => {
     const token = localStorage.getItem('token')
     if (token) {
@@ -23,9 +38,10 @@ function Home() {
   return (
     <div className="home">
 
-      {/* Hero */}
+      {/* ── Hero ── */}
       <section className="hero-section">
         <div className="hero-card">
+          {/* Background image with a dark gradient overlay for readability */}
           <img
             src="https://images.unsplash.com/photo-1621947081720-86970823b77a?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3ODc2NDd8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMHNvdW5kJTIwd2F2ZSUyMGF1ZGlvJTIwdmlzdWFsaXphdGlvbiUyMGRhcmslMjBibHVlfGVufDF8MHx8fDE3ODAyOTQ5MzN8MA&ixlib=rb-4.1.0&q=80&w=400"
             alt="Abstract sound wave"
@@ -34,6 +50,7 @@ function Home() {
           <div className="hero-bg-overlay" />
 
           <div className="hero-content">
+            {/* Small badge above the headline */}
             <div className="hero-badge">
               <Sparkles size={14} color="oklch(0.696 0.17 162.48)" />
               AI-Powered Emotion Recognition
@@ -50,6 +67,7 @@ function Home() {
               spaces and track your history.
             </p>
 
+            {/* Primary CTA → signup, secondary → login (labelled "Watch Demo" for now) */}
             <div className="hero-actions">
               <button className="btn-primary" onClick={() => navigate('/signup')}>
                 <Mic size={16} />
@@ -61,6 +79,7 @@ function Home() {
               </button>
             </div>
 
+            {/* Social proof stats */}
             <div className="hero-stats">
               <div className="stat">
                 <span className="stat-value">98%</span>
@@ -81,7 +100,7 @@ function Home() {
         </div>
       </section>
 
-      {/* Features */}
+      {/* ── Features ── */}
       <section className="features-section">
         <div className="section-inner">
           <div className="section-header">
@@ -125,7 +144,7 @@ function Home() {
         </div>
       </section>
 
-      {/* CTA */}
+      {/* ── CTA ── */}
       <section className="cta-section">
         <div className="section-inner">
           <div className="cta-card">

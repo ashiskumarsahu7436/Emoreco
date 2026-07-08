@@ -1,30 +1,63 @@
+// ============================================================
+// client/src/components/SpeakerPopup.jsx
+//
+// Modal popup shown when the user clicks the Speaker ID chip in
+// the Analysis page sidebar.
+//
+// Two tabs:
+//   Rename     — just give the speaker a human-readable name
+//   Create Space — give a name AND link them to a space so future
+//                  recordings from the same voice auto-file there
+//
+// Props:
+//   analysisId   (number)   — ID of the current analysis (used to copy
+//                             the voice embedding into the new profile)
+//   speakerLabel (string)   — raw speaker label from Behavioral Signals
+//                             (e.g. "SPEAKER_00"), shown as subtitle
+//   onClose      (function) — called when the user cancels or clicks outside
+//   onSaved      (function) — called with { displayName, spaceId } after
+//                             a successful save so the parent can update its UI
+// ============================================================
+
 import { useState, useEffect, useRef } from 'react'
 import { X, User, FolderPlus, Check, ChevronDown, Loader2 } from 'lucide-react'
 import axios from 'axios'
 import './SpeakerPopup.css'
 
 function SpeakerPopup({ analysisId, speakerLabel, onClose, onSaved }) {
+  // 'rename' = just set a name | 'profile' = name + link to a space
   const [tab, setTab] = useState('rename')
   const [displayName, setDisplayName] = useState('')
-  const [spaces, setSpaces] = useState([])
+  const [spaces, setSpaces] = useState([])         // user's existing spaces for the dropdown
   const [selectedSpaceId, setSelectedSpaceId] = useState('')
   const [newSpaceName, setNewSpaceName] = useState('')
   const [loading, setLoading] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState(false)         // true briefly after a successful save
+  // 'new' = create a fresh space | 'existing' = pick from the dropdown
   const [spaceMode, setSpaceMode] = useState('new')
   const overlayRef = useRef(null)
 
   const token = localStorage.getItem('token')
   const headers = { Authorization: `Bearer ${token}` }
 
+  // Load the user's existing spaces when the popup opens so the
+  // "Existing Space" dropdown is populated
   useEffect(() => {
     axios.get('/api/spaces', { headers }).then(r => setSpaces(r.data)).catch(() => {})
   }, [])
 
+  // Close the modal when the user clicks on the dark overlay behind it
   const handleOverlayClick = (e) => {
     if (e.target === overlayRef.current) onClose()
   }
 
+  // Saves the speaker profile.
+  // Flow for the "Create Space" tab:
+  //   1. If spaceMode === 'new', POST to /api/spaces to create the space first
+  //   2. POST to /api/speakers with the displayName, spaceId, and analysisId
+  //      (the server will copy the voice embedding from that analysis)
+  // Flow for the "Rename" tab:
+  //   1. POST to /api/speakers with displayName only (no space)
   const handleSave = async () => {
     if (!displayName.trim()) return
     setLoading(true)
@@ -33,6 +66,7 @@ function SpeakerPopup({ analysisId, speakerLabel, onClose, onSaved }) {
 
       if (tab === 'profile') {
         if (spaceMode === 'new') {
+          // Create a brand-new space before saving the speaker profile
           if (!newSpaceName.trim()) { setLoading(false); return }
           const spaceRes = await axios.post('/api/spaces', {
             name: newSpaceName.trim(),
@@ -40,6 +74,7 @@ function SpeakerPopup({ analysisId, speakerLabel, onClose, onSaved }) {
           }, { headers })
           spaceId = spaceRes.data.id
         } else {
+          // Use an existing space the user selected from the dropdown
           spaceId = selectedSpaceId ? parseInt(selectedSpaceId) : null
         }
       }
@@ -50,6 +85,7 @@ function SpeakerPopup({ analysisId, speakerLabel, onClose, onSaved }) {
         analysisId
       }, { headers })
 
+      // Show a brief "Saved" confirmation before closing
       setSaved(true)
       setTimeout(() => {
         onSaved({ displayName: displayName.trim(), spaceId })
@@ -78,6 +114,7 @@ function SpeakerPopup({ analysisId, speakerLabel, onClose, onSaved }) {
           <button className="sp-close" onClick={onClose}><X size={15} /></button>
         </div>
 
+        {/* Tab switcher */}
         <div className="sp-tabs">
           <button
             className={`sp-tab ${tab === 'rename' ? 'sp-tab-active' : ''}`}
@@ -94,6 +131,7 @@ function SpeakerPopup({ analysisId, speakerLabel, onClose, onSaved }) {
         </div>
 
         <div className="sp-body">
+          {/* Display name field — shown in both tabs */}
           <div className="sp-field">
             <label className="sp-label">Display Name</label>
             <input
@@ -107,6 +145,7 @@ function SpeakerPopup({ analysisId, speakerLabel, onClose, onSaved }) {
             />
           </div>
 
+          {/* Space assignment — only shown in the "Create Space" tab */}
           {tab === 'profile' && (
             <>
               <div className="sp-field">

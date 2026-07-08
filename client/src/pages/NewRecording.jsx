@@ -1,3 +1,21 @@
+// ============================================================
+// client/src/pages/NewRecording.jsx — Full-screen recording studio
+//
+// A dedicated page for recording voice audio with:
+//   - Live waveform visualizer (canvas + Web Audio API analyser)
+//   - Real-time volume meter and clarity indicator
+//   - Pause / resume / stop controls
+//   - Auto-analyze toggle (submits immediately after stop)
+//   - Title and language fields for labelling the recording
+//
+// Phase state machine:
+//   idle  → startRecording()  → recording
+//   recording → pauseRecording()  → paused
+//   paused  → resumeRecording() → recording
+//   recording/paused → stopAndAnalyze() → stopped
+//   stopped → submitAnalysis() → navigates away
+// ============================================================
+
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import axios from 'axios'
@@ -5,6 +23,13 @@ import './NewRecording.css'
 
 const LANGUAGES = ['English (US)', 'English (UK)', 'Spanish', 'French', 'German', 'Portuguese', 'Italian', 'Japanese', 'Chinese']
 
+// ---------------------------------------------------------------------------
+// convertToWav
+// ---------------------------------------------------------------------------
+// Decodes a compressed audio blob (webm/ogg/mp4) into raw PCM via the
+// Web Audio API, downmixes to mono, and re-encodes as 16-bit WAV.
+// This ensures Deepgram and Behavioral Signals receive a universally
+// supported format regardless of what codec the browser used to record.
 async function convertToWav(audioBlob) {
   const arrayBuffer = await audioBlob.arrayBuffer()
   const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
@@ -14,6 +39,7 @@ async function convertToWav(audioBlob) {
   const sampleRate = audioBuffer.sampleRate
   const length = audioBuffer.length
 
+  // Average all channels to produce a single mono track
   const monoData = new Float32Array(length)
   for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
     const channelData = audioBuffer.getChannelData(ch)
@@ -22,6 +48,7 @@ async function convertToWav(audioBlob) {
     }
   }
 
+  // Allocate buffer: 44-byte WAV header + 2 bytes per sample
   const wavBuffer = new ArrayBuffer(44 + length * 2)
   const view = new DataView(wavBuffer)
   const write = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)) }
@@ -43,6 +70,7 @@ async function convertToWav(audioBlob) {
   return new Blob([wavBuffer], { type: 'audio/wav' })
 }
 
+// Formats a number of seconds as MM:SS for the recording timer
 function formatTime(secs) {
   const m = String(Math.floor(secs / 60)).padStart(2, '0')
   const s = String(secs % 60).padStart(2, '0')
@@ -51,28 +79,33 @@ function formatTime(secs) {
 
 export default function NewRecording() {
   const navigate = useNavigate()
-  const canvasRef = useRef(null)
-  const mediaRecorderRef = useRef(null)
-  const audioChunksRef = useRef([])
-  const analyserRef = useRef(null)
-  const animFrameRef = useRef(null)
-  const streamRef = useRef(null)
-  const timerRef = useRef(null)
-  const audioCtxRef = useRef(null)
-  const mimeTypeRef = useRef('audio/webm')
 
-  const [phase, setPhase] = useState('idle') // idle | recording | paused | stopped
-  const [elapsed, setElapsed] = useState(0)
+  // Refs hold mutable values that must not trigger re-renders
+  const canvasRef = useRef(null)           // waveform canvas element
+  const mediaRecorderRef = useRef(null)    // active MediaRecorder instance
+  const audioChunksRef = useRef([])        // accumulated audio data chunks
+  const analyserRef = useRef(null)         // Web Audio AnalyserNode for frequency data
+  const animFrameRef = useRef(null)        // requestAnimationFrame handle
+  const streamRef = useRef(null)           // MediaStream (microphone)
+  const timerRef = useRef(null)            // setInterval handle for elapsed counter
+  const audioCtxRef = useRef(null)         // AudioContext (kept alive during recording)
+  const mimeTypeRef = useRef('audio/webm') // codec chosen at record time
+
+  // ── Phase state machine ────────────────────────────────────
+  // 'idle' | 'recording' | 'paused' | 'stopped'
+  const [phase, setPhase] = useState('idle')
+  const [elapsed, setElapsed] = useState(0)    // seconds recorded
   const [audioFile, setAudioFile] = useState(null)
   const [title, setTitle] = useState('Recording #001')
   const [language, setLanguage] = useState('English (US)')
-  const [autoAnalyze, setAutoAnalyze] = useState(true)
-  const [volume, setVolume] = useState(0)       // 0-100
-  const [volumeDb, setVolumeDb] = useState(-60)
-  const [clarity, setClarity] = useState(0)     // 0-100
-  const [loading, setLoading] = useState(false)
+  const [autoAnalyze, setAutoAnalyze] = useState(true) // auto-submit after stop
+  const [volume, setVolume] = useState(0)      // 0-100 input level for the meter
+  const [volumeDb, setVolumeDb] = useState(-60) // dB label shown next to the bar
+  const [clarity, setClarity] = useState(0)    // 0-100 high-frequency content score
+  const [loading, setLoading] = useState(false) // true while the analysis API call runs
   const [recordingCount, setRecordingCount] = useState(1)
 
+  // Fetch the user's existing analysis count to auto-title the recording
   useEffect(() => {
     const token = localStorage.getItem('token')
     if (!token) { navigate('/login'); return }
@@ -85,6 +118,13 @@ export default function NewRecording() {
       }).catch(() => {})
   }, [navigate])
 
+  // ---------------------------------------------------------------------------
+  // drawWaveform — canvas animation loop
+  // ---------------------------------------------------------------------------
+  // Called every animation frame via requestAnimationFrame.
+  // When recording: reads frequency data from the AnalyserNode and draws
+  //   blue gradient bars proportional to each frequency band's amplitude.
+  // When idle/paused: draws a slow sine-wave ambient animation.
   // Canvas animation
   const drawWaveform = useCallback(() => {
     const canvas = canvasRef.current
@@ -108,7 +148,8 @@ export default function NewRecording() {
       const db = avg > 0 ? Math.round(20 * Math.log10(avg / 128)) : -60
       setVolumeDb(Math.max(-60, Math.min(0, db)))
 
-      // Clarity from high-frequency content
+      // Clarity: proportion of energy in the upper 40% of frequency bands
+      // High clarity = the microphone is picking up speech frequencies well
       const highFreqSlice = dataArr.slice(Math.floor(bufLen * 0.6))
       const highAvg = highFreqSlice.reduce((a, b) => a + b, 0) / highFreqSlice.length
       setClarity(Math.min(100, (highAvg / 80) * 100))
@@ -136,7 +177,7 @@ export default function NewRecording() {
         ctx.fill()
       }
     } else {
-      // Idle / paused: flat ambient bars
+      // Idle / paused: flat ambient bars using a slow sine wave
       const barCount = 38
       const barW = 5
       const gap = (W - barCount * barW) / (barCount + 1)
@@ -159,11 +200,13 @@ export default function NewRecording() {
     animFrameRef.current = requestAnimationFrame(drawWaveform)
   }, [phase])
 
+  // Start/restart the animation loop whenever the phase changes
   useEffect(() => {
     animFrameRef.current = requestAnimationFrame(drawWaveform)
     return () => cancelAnimationFrame(animFrameRef.current)
   }, [drawWaveform])
 
+  // Keep the canvas pixel dimensions in sync with its CSS display size
   // Canvas resize
   useEffect(() => {
     const canvas = canvasRef.current
@@ -178,6 +221,10 @@ export default function NewRecording() {
     return () => ro.disconnect()
   }, [])
 
+  // ── Recording controls ─────────────────────────────────────
+
+  // Requests mic access, sets up the AudioContext analyser for visualisation,
+  // picks the best available codec, and starts the MediaRecorder.
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -188,8 +235,8 @@ export default function NewRecording() {
       audioCtxRef.current = audioCtx
       const source = audioCtx.createMediaStreamSource(stream)
       const analyser = audioCtx.createAnalyser()
-      analyser.fftSize = 256
-      analyser.smoothingTimeConstant = 0.8
+      analyser.fftSize = 256                   // 128 frequency bins
+      analyser.smoothingTimeConstant = 0.8     // smooth out rapid fluctuations
       source.connect(analyser)
       analyserRef.current = analyser
 
@@ -210,6 +257,7 @@ export default function NewRecording() {
       audioChunksRef.current = []
       mr.ondataavailable = e => audioChunksRef.current.push(e.data)
       mr.onstop = () => {
+        // Assemble all chunks into a single blob when the recorder stops
         const blob = new Blob(audioChunksRef.current, { type: mimeTypeRef.current })
         setAudioFile(blob)
       }
@@ -217,6 +265,7 @@ export default function NewRecording() {
       setPhase('recording')
       setElapsed(0)
 
+      // Increment elapsed counter every second
       timerRef.current = setInterval(() => setElapsed(s => s + 1), 1000)
     } catch {
       alert('Microphone access denied. Please allow microphone access and try again.')
@@ -226,7 +275,7 @@ export default function NewRecording() {
   const pauseRecording = () => {
     if (mediaRecorderRef.current?.state === 'recording') {
       mediaRecorderRef.current.pause()
-      clearInterval(timerRef.current)
+      clearInterval(timerRef.current) // freeze the timer while paused
       setPhase('paused')
     }
   }
@@ -239,6 +288,8 @@ export default function NewRecording() {
     }
   }
 
+  // Stops the recorder and optionally triggers auto-analysis after a short
+  // delay (the blob is assembled asynchronously in mr.onstop).
   const stopAndAnalyze = async () => {
     clearInterval(timerRef.current)
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -254,6 +305,7 @@ export default function NewRecording() {
     }
   }
 
+  // Resets all recording state back to idle without submitting
   const resetRecording = () => {
     clearInterval(timerRef.current)
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -270,6 +322,7 @@ export default function NewRecording() {
     setPhase('idle')
   }
 
+  // Converts recorded chunks to WAV and posts to the analysis API
   const submitAnalysis = async () => {
     const mime = mimeTypeRef.current || 'audio/webm'
     const rawBlob = new Blob(audioChunksRef.current, { type: mime })
@@ -291,6 +344,7 @@ export default function NewRecording() {
     }
   }
 
+  // Cleanup on unmount: stop timer, cancel animation, release mic and AudioContext
   useEffect(() => {
     return () => {
       clearInterval(timerRef.current)
@@ -300,11 +354,13 @@ export default function NewRecording() {
     }
   }, [])
 
+  // Convenience booleans derived from phase for cleaner JSX conditionals
   const isRecording = phase === 'recording'
   const isPaused = phase === 'paused'
   const isStopped = phase === 'stopped'
   const isIdle = phase === 'idle'
 
+  // Clarity label and colour for the live level meter
   const clarityLabel = clarity > 66 ? 'Good' : clarity > 33 ? 'Fair' : 'Weak'
   const clarityColor = clarity > 66 ? '#3b82f6' : clarity > 33 ? '#f59e0b' : '#ef4444'
 
@@ -322,6 +378,7 @@ export default function NewRecording() {
             <h1>Record with Microphone</h1>
             <p>Capture a live voice note and analyze emotion the moment you stop.</p>
           </div>
+          {/* Status badge changes based on current recording phase */}
           {isRecording && (
             <div className="nr-rec-badge">
               <span className="nr-rec-dot" />
@@ -340,26 +397,26 @@ export default function NewRecording() {
       {/* ── Two-column layout ── */}
       <div className="nr-layout">
 
-        {/* Left: Visualizer */}
+        {/* Left: Visualizer panel */}
         <div className="nr-viz-panel">
           {/* Dark stage with gradient */}
           <div className="nr-stage">
             <div className="nr-stage-bg" />
             <div className="nr-stage-overlay" />
 
-            {/* Timer */}
+            {/* Elapsed time counter */}
             <div className="nr-timer">
               <span className="nr-timer-dot" />
               {formatTime(elapsed)}
             </div>
 
-            {/* Waveform canvas */}
+            {/* Live waveform drawn by drawWaveform onto this canvas */}
             <div className="nr-canvas-wrap">
               <canvas ref={canvasRef} className="nr-canvas" />
             </div>
           </div>
 
-          {/* Controls */}
+          {/* Transport controls: reset | start/stop | pause/resume */}
           <div className="nr-controls">
             <button className="nr-ctrl-btn" onClick={resetRecording} title="Restart" disabled={isIdle && elapsed === 0}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -368,6 +425,7 @@ export default function NewRecording() {
               </svg>
             </button>
 
+            {/* Centre button changes function based on phase */}
             {isIdle && (
               <button className="nr-stop-btn start" onClick={startRecording}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -392,6 +450,7 @@ export default function NewRecording() {
               </button>
             )}
 
+            {/* Right side: pause when recording, resume when paused, disabled otherwise */}
             {isRecording && (
               <button className="nr-ctrl-btn" onClick={pauseRecording} title="Pause">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -429,7 +488,7 @@ export default function NewRecording() {
         {/* Right: Details panel */}
         <div className="nr-details-panel">
 
-          {/* Recording Details */}
+          {/* Recording Details — title, language, auto-analyze toggle */}
           <div className="nr-details-card">
             <div className="nr-details-header">
               <h3>Recording Details</h3>
@@ -450,6 +509,7 @@ export default function NewRecording() {
               </div>
             </div>
 
+            {/* Language field — UI only; actual language detection is done by Deepgram */}
             <div className="nr-field">
               <label>Language</label>
               <div className="nr-select-wrap">
@@ -464,6 +524,7 @@ export default function NewRecording() {
               </div>
             </div>
 
+            {/* Auto-analyze toggle — when on, analysis starts as soon as recording stops */}
             <div className="nr-toggle-row">
               <div className="nr-toggle-label">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
@@ -480,7 +541,7 @@ export default function NewRecording() {
             </div>
           </div>
 
-          {/* Live Levels */}
+          {/* Live Levels — volume meter and clarity indicator, active only while recording */}
           <div className="nr-levels-card">
             <h3>Live Levels</h3>
 
@@ -513,7 +574,7 @@ export default function NewRecording() {
             </div>
           </div>
 
-          {/* Action button */}
+          {/* Primary action button — label and behaviour change with phase */}
           <button
             className={`nr-action-btn ${loading ? 'loading' : ''}`}
             onClick={isIdle ? startRecording : stopAndAnalyze}

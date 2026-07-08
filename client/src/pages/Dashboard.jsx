@@ -1,8 +1,33 @@
+// ============================================================
+// client/src/pages/Dashboard.jsx — Main user dashboard
+//
+// Two primary actions available here:
+//   1. Record with Microphone — navigates to /record (full recording studio)
+//   2. Upload Audio File     — drag-and-drop or file picker, analyzes inline
+//
+// Also shows:
+//   - Summary stats (total analyses, recordings, saved spaces)
+//   - Recent activity (last 5 analyses with emotion badge + timestamp)
+// ============================================================
+
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
 import './Dashboard.css'
 
+// ---------------------------------------------------------------------------
+// convertToWav
+// ---------------------------------------------------------------------------
+// The browser records audio in whatever format it natively supports
+// (usually audio/webm on Chrome, audio/ogg on Firefox). Behavioral Signals
+// works best with WAV, so we decode the blob through the Web Audio API and
+// re-encode it as a standard 16-bit mono PCM WAV before uploading.
+//
+// Steps:
+//   1. Decode the compressed audio into raw PCM samples via AudioContext
+//   2. Downmix to mono by averaging all channels
+//   3. Write a 44-byte WAV header followed by the 16-bit sample data
+//   4. Return the result as a new Blob of type audio/wav
 async function convertToWav(audioBlob) {
   const arrayBuffer = await audioBlob.arrayBuffer()
   const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
@@ -12,6 +37,7 @@ async function convertToWav(audioBlob) {
   const sampleRate = audioBuffer.sampleRate
   const length = audioBuffer.length
 
+  // Downmix to mono: average all channels sample-by-sample
   const monoData = new Float32Array(length)
   for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
     const channelData = audioBuffer.getChannelData(ch)
@@ -20,18 +46,21 @@ async function convertToWav(audioBlob) {
     }
   }
 
+  // Build the WAV file: 44-byte header + 16-bit PCM samples
   const wavBuffer = new ArrayBuffer(44 + length * 2)
   const view = new DataView(wavBuffer)
   const write = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)) }
 
+  // WAV header fields (little-endian)
   write(0, 'RIFF');  view.setUint32(4, 36 + length * 2, true)
   write(8, 'WAVE'); write(12, 'fmt ')
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true)
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true)   // PCM format
   view.setUint16(22, 1, true);  view.setUint32(24, sampleRate, true)
   view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true)
   view.setUint16(34, 16, true); write(36, 'data')
   view.setUint32(40, length * 2, true)
 
+  // Write 16-bit signed PCM samples
   let off = 44
   for (let i = 0; i < length; i++) {
     const s = Math.max(-1, Math.min(1, monoData[i]))
@@ -43,23 +72,28 @@ async function convertToWav(audioBlob) {
 
 function Dashboard() {
   const navigate = useNavigate()
-  const [showRecordModal, setShowRecordModal] = useState(false)
+
+  // ── UI state ──────────────────────────────────────────────
+  const [showRecordModal, setShowRecordModal] = useState(false) // (unused — recording moved to /record)
   const [isRecording, setIsRecording] = useState(false)
-  const [audioFile, setAudioFile] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [audioFile, setAudioFile] = useState(null)       // recorded audio blob
+  const [loading, setLoading] = useState(false)          // mic recording analysis in-flight
   const [selectedSpace, setSelectedSpace] = useState(null)
   const [spaces, setSpaces] = useState([])
   const [stats, setStats] = useState({ total: 0, recordings: 0, savedSpaces: 0 })
-  const [recentActivity, setRecentActivity] = useState([])
-  const [userName, setUserName] = useState('there')
-  const [isDragging, setIsDragging] = useState(false)
-  const [uploadFile, setUploadFile] = useState(null)
-  const [uploadLoading, setUploadLoading] = useState(false)
+  const [recentActivity, setRecentActivity] = useState([]) // last 5 analyses
+  const [userName, setUserName] = useState('there')        // first name for the greeting
+  const [isDragging, setIsDragging] = useState(false)      // drag-over state for dropzone
+  const [uploadFile, setUploadFile] = useState(null)       // file selected for upload
+  const [uploadLoading, setUploadLoading] = useState(false) // upload analysis in-flight
+
+  // Refs for the MediaRecorder and its recorded chunks
   const mediaRecorderRef = useRef(null)
   const audioChunksRef = useRef([])
   const fileInputRef = useRef(null)
-  const mimeTypeRef = useRef('audio/webm')
+  const mimeTypeRef = useRef('audio/webm') // tracks which codec was chosen at record-time
 
+  // Redirect to login if no token, then load dashboard data
   useEffect(() => {
     const token = localStorage.getItem('token')
     if (!token) {
@@ -67,10 +101,11 @@ function Dashboard() {
       return
     }
     const user = JSON.parse(localStorage.getItem('user') || '{}')
-    if (user.name) setUserName(user.name.split(' ')[0])
+    if (user.name) setUserName(user.name.split(' ')[0]) // show first name only
     fetchData()
   }, [navigate])
 
+  // Load spaces and recent analyses in parallel for the stats + activity panels
   const fetchData = async () => {
     try {
       const token = localStorage.getItem('token')
@@ -87,15 +122,20 @@ function Dashboard() {
         recordings: analysesData.length,
         savedSpaces: spacesData.length
       })
+      // Only show the 5 most recent items in the activity feed
       setRecentActivity(analysesData.slice(0, 5))
     } catch (err) {
       console.error('Error fetching data:', err)
     }
   }
 
+  // ── Microphone recording ──────────────────────────────────
+  // Requests microphone permission, picks the best available codec,
+  // and starts a MediaRecorder session.
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // Try codecs in preference order; fall back to browser default if none match
       const preferredTypes = [
         'audio/webm;codecs=opus',
         'audio/webm',
@@ -109,6 +149,7 @@ function Dashboard() {
       audioChunksRef.current = []
       mediaRecorderRef.current.ondataavailable = (e) => audioChunksRef.current.push(e.data)
       mediaRecorderRef.current.onstop = () => {
+        // Combine all chunks into a single blob when recording stops
         const blob = new Blob(audioChunksRef.current, { type: mimeTypeRef.current })
         setAudioFile(blob)
       }
@@ -119,6 +160,7 @@ function Dashboard() {
     }
   }
 
+  // Stops the recording and releases the microphone
   const stopRecording = () => {
     if (mediaRecorderRef.current && isRecording) {
       mediaRecorderRef.current.stop()
@@ -127,6 +169,7 @@ function Dashboard() {
     }
   }
 
+  // Resets modal state and stops any in-progress recording
   const closeRecordModal = () => {
     setShowRecordModal(false)
     setIsRecording(false)
@@ -138,6 +181,8 @@ function Dashboard() {
     }
   }
 
+  // Converts the recorded blob to WAV, then posts it to the analysis API.
+  // Navigates to the analysis result page on success.
   const analyzeRecording = async () => {
     if (!audioFile) return
     setLoading(true)
@@ -159,6 +204,7 @@ function Dashboard() {
     }
   }
 
+  // ── File upload drag-and-drop handlers ───────────────────
   const handleDragOver = (e) => { e.preventDefault(); setIsDragging(true) }
   const handleDragLeave = () => setIsDragging(false)
   const handleDrop = (e) => {
@@ -169,11 +215,13 @@ function Dashboard() {
     else alert('Please drop an audio file.')
   }
 
+  // Called when the user picks a file via the hidden <input type="file">
   const handleFileSelect = (e) => {
     const file = e.target.files[0]
     if (file) setUploadFile(file)
   }
 
+  // Posts the selected file directly (no WAV conversion needed for uploads)
   const analyzeUpload = async () => {
     if (!uploadFile) return
     setUploadLoading(true)
@@ -194,6 +242,9 @@ function Dashboard() {
     }
   }
 
+  // ── Display helpers ───────────────────────────────────────
+
+  // Converts a UTC date string to a human-readable relative time label
   const formatTimeAgo = (dateStr) => {
     const diff = Date.now() - new Date(dateStr).getTime()
     const mins = Math.floor(diff / 60000)
@@ -206,6 +257,7 @@ function Dashboard() {
     return `${days}d ago`
   }
 
+  // Maps an emotion string to a colour used in the activity feed badges
   const getEmotionColor = (emotion) => {
     if (!emotion) return '#9f9fa9'
     const e = emotion.toLowerCase()
@@ -217,6 +269,7 @@ function Dashboard() {
     return '#155dfc'
   }
 
+  // Extracts and capitalises just the first word of the emotion string for display
   const getEmotionLabel = (emotion) => {
     if (!emotion) return 'Unknown'
     const words = emotion.trim().split(/\s+/)
@@ -239,10 +292,10 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Action Cards */}
+        {/* Action Cards — Record and Upload side by side */}
         <div className="db-cards-grid">
 
-          {/* Record Card */}
+          {/* Record Card — navigates to the full /record studio page */}
           <div className="db-card db-card-record">
             <div className="db-card-record-bg" />
             <div className="db-card-record-gradient" />
@@ -258,7 +311,7 @@ function Dashboard() {
             </button>
           </div>
 
-          {/* Upload Card */}
+          {/* Upload Card — drag-and-drop zone + hidden file input */}
           <div className="db-card db-card-upload">
             <div className="db-card-body">
               <div className="db-card-icon db-card-icon-dark">
@@ -267,6 +320,7 @@ function Dashboard() {
               <h2 className="db-card-title">Upload Audio File</h2>
               <p className="db-card-desc">Drop an existing recording (MP3, WAV, M4A) to run a full emotion analysis.</p>
             </div>
+            {/* Dropzone: active class changes border style when file is dragged over */}
             <div
               className={`db-dropzone${isDragging ? ' db-dropzone-active' : ''}${uploadFile ? ' db-dropzone-ready' : ''}`}
               onDragOver={handleDragOver}
@@ -274,6 +328,7 @@ function Dashboard() {
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
             >
+              {/* Hidden file input triggered by clicking the dropzone or the Choose File button */}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -290,6 +345,7 @@ function Dashboard() {
               <button className="db-btn-ghost" onClick={() => fileInputRef.current?.click()}>
                 <FileIcon /> Choose File
               </button>
+              {/* Analyze button only appears once a file has been selected */}
               {uploadFile && (
                 <button
                   className="db-btn-primary"
@@ -303,7 +359,7 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Stats Row */}
+        {/* Stats Row — counts pulled from the API on load */}
         <div className="db-stats-grid">
           <div className="db-stat-card">
             <div className="db-stat-header">
@@ -328,7 +384,7 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Recent Activity */}
+        {/* Recent Activity — last 5 analyses; click a row to open it */}
         <div className="db-recent-card">
           <div className="db-recent-header">
             <div className="db-recent-title">
@@ -362,6 +418,7 @@ function Dashboard() {
                     </span>
                   </div>
                   <div className="db-activity-right">
+                    {/* Emotion badge with a coloured dot driven by a CSS custom property */}
                     <span
                       className="db-emotion-badge"
                       style={{ '--emotion-color': getEmotionColor(item.primary_emotion) }}
@@ -378,7 +435,7 @@ function Dashboard() {
         </div>
       </div>
 
-      {/* Record Modal */}
+      {/* Record Modal — legacy modal, currently unused (record button navigates to /record) */}
       {showRecordModal && (
         <div className="db-modal-overlay" onClick={closeRecordModal}>
           <div className="db-modal" onClick={e => e.stopPropagation()}>
@@ -437,6 +494,9 @@ function Dashboard() {
   )
 }
 
+// ── Inline SVG icon components ────────────────────────────────
+// These are defined locally to avoid importing an icon library
+// for just a handful of shapes used only on this page.
 function MicIcon() {
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

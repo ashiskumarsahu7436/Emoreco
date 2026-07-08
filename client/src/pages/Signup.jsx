@@ -1,3 +1,11 @@
+// ============================================================
+// client/src/pages/Signup.jsx — Account registration page
+//
+// Validates input client-side (password length, terms agreement),
+// then calls POST /api/auth/signup. On success, stores the JWT
+// and navigates to /dashboard.
+// ============================================================
+
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import axios from 'axios'
@@ -18,15 +26,18 @@ function Signup() {
     email: '',
     password: '',
   })
-  const [agreed, setAgreed] = useState(false)
+  const [agreed, setAgreed] = useState(false)         // must agree to ToS before submitting
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
+  // Client-side validation runs before the API call to give instant feedback.
+  // Server-side validation also runs as a second layer of defence.
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
 
+    // Validate password length locally before hitting the server
     if (formData.password.length < 8) {
       setError('Password must be at least 8 characters')
       return
@@ -44,6 +55,7 @@ function Signup() {
         email: formData.email,
         password: formData.password,
       })
+      // Store auth token and user info so the app knows who is logged in
       localStorage.setItem('token', response.data.token)
       localStorage.setItem('user', JSON.stringify(response.data.user))
       navigate('/dashboard')
@@ -68,7 +80,7 @@ function Signup() {
             </p>
           </div>
 
-          {/* Google button */}
+          {/* Google OAuth button — UI placeholder, not yet wired up */}
           <div className="signup-card-content">
             <button type="button" className="google-btn">
               <svg className="google-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -87,6 +99,7 @@ function Signup() {
               <div className="divider-line" />
             </div>
 
+            {/* Inline error message */}
             {error && <div className="signup-error">{error}</div>}
 
             <form onSubmit={handleSubmit} className="signup-form">
@@ -124,7 +137,7 @@ function Signup() {
                 </div>
               </div>
 
-              {/* Password */}
+              {/* Password — eye button toggles plain text visibility */}
               <div className="field-group">
                 <label htmlFor="password" className="field-label">Password</label>
                 <div className="input-wrap">
@@ -150,7 +163,7 @@ function Signup() {
                 </div>
               </div>
 
-              {/* Terms */}
+              {/* Terms of Service checkbox — required before the form can be submitted */}
               <div className="terms-row">
                 <input
                   type="checkbox"

@@ -1,3 +1,18 @@
+// ============================================================
+// client/src/pages/Analysis.jsx — Single analysis detail view
+//
+// Shows all the results for one analysis:
+//   - Transcription (from Deepgram)
+//   - Primary Emotion (2-3 sentence Groq summary)
+//   - Detailed Analysis (full psychological paragraph, collapsible)
+//   - AI Chat (follow-up Q&A with Groq, collapsible)
+//   - Voice Analysis Sidebar (all Behavioral Signals metrics)
+//
+// The page also offers a client-side PDF export (jspdf + html2canvas).
+// AI responses are passed through parseAIResponse to strip <think> tags
+// and expose the reasoning block separately in a ThinkingBlock.
+// ============================================================
+
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import axios from 'axios'
@@ -29,17 +44,19 @@ import SpeakerPopup from '../components/SpeakerPopup'
 function Analysis() {
   const { id } = useParams()
   const navigate = useNavigate()
+
+  // ── State ──────────────────────────────────────────────────
   const [analysis, setAnalysis] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [showDetailedAnalysis, setShowDetailedAnalysis] = useState(false)
+  const [showDetailedAnalysis, setShowDetailedAnalysis] = useState(false) // collapsed by default
   const [showChat, setShowChat] = useState(false)
-  const [messages, setMessages] = useState([])
+  const [messages, setMessages] = useState([])       // full chat history shown in the UI
   const [newMessage, setNewMessage] = useState('')
   const [sendingMessage, setSendingMessage] = useState(false)
   const [showSpeakerPopup, setShowSpeakerPopup] = useState(false)
-  const [speakerDisplayName, setSpeakerDisplayName] = useState(null)
+  const [speakerDisplayName, setSpeakerDisplayName] = useState(null) // set after user renames speaker
   const [pdfLoading, setPdfLoading] = useState(false)
-  const chatEndRef = useRef(null)
+  const chatEndRef = useRef(null) // used to auto-scroll chat to the latest message
 
   useEffect(() => {
     const token = localStorage.getItem('token')
@@ -47,6 +64,7 @@ function Analysis() {
     fetchAnalysis()
   }, [id, navigate])
 
+  // Auto-scroll to the bottom of the chat when a new message is added
   useEffect(() => {
     if (showChat && chatEndRef.current) {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth' })
@@ -60,6 +78,7 @@ function Analysis() {
         headers: { Authorization: `Bearer ${token}` }
       })
       setAnalysis(response.data)
+      // Restore previous chat history so the conversation persists across page visits
       if (response.data.chat_history) setMessages(response.data.chat_history)
     } catch {
       alert('Failed to load analysis')
@@ -69,6 +88,9 @@ function Analysis() {
     }
   }
 
+  // Sends a chat message to the AI.
+  // The user's message is added to the UI immediately (optimistic update)
+  // while the API call is in flight, so the conversation feels responsive.
   const sendChatMessage = async (e) => {
     e.preventDefault()
     if (!newMessage.trim()) return
@@ -90,6 +112,11 @@ function Analysis() {
     }
   }
 
+  // ── Client-side PDF generation ──────────────────────────────
+  // Builds an HTML string that mirrors the analysis layout, renders it
+  // off-screen, captures it as a canvas via html2canvas, and saves it
+  // as a multi-page A4 PDF using jsPDF. Both libraries are loaded lazily
+  // (dynamic import) so they don't inflate the initial bundle size.
   const downloadPDF = async () => {
     setPdfLoading(true)
     try {
@@ -99,6 +126,8 @@ function Analysis() {
       ])
 
       const beh = analysis.hume_emotions || {}
+
+      // Language code → display name map
       const LANG_MAP = {
         en:'English', hi:'Hindi', ta:'Tamil', te:'Telugu', mr:'Marathi',
         bn:'Bengali', gu:'Gujarati', kn:'Kannada', ml:'Malayalam', pa:'Punjabi',
@@ -112,6 +141,7 @@ function Analysis() {
         weekday:'short', year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'
       })
 
+      // Build the 9 metric cells for the voice analysis grid in the PDF
       const metrics = [
         ['Dominant Emotion', cap(beh.dominantEmotion)],
         ['Sentiment',        cap(beh.dominantPositivity)],
@@ -124,6 +154,7 @@ function Analysis() {
         ['Speaker ID',       beh.dominantSpeaker || '—'],
       ]
 
+      // Build HTML table rows (3 columns): label row + value row per trio of metrics
       const gridRows = [metrics.slice(0,3), metrics.slice(3,6), metrics.slice(6,9)]
       const gridHTML = gridRows.map(row => `
         <tr>
@@ -134,12 +165,14 @@ function Analysis() {
         </tr>
       `).join('')
 
+      // Strip <think>…</think> tags from AI text before putting it in the PDF
       const clean = (text) => {
         if (!text) return ''
         const { answer } = parseAIResponse(text)
         return (answer || '').trim()
       }
 
+      // Helper that wraps a section title + body in a blue-accented div
       const section = (title, body) => body ? `
         <div style="margin-bottom:20px;">
           <div style="background:#dbeafe;border-left:3px solid #1d4ed8;padding:6px 10px;margin-bottom:10px;">
@@ -151,6 +184,7 @@ function Analysis() {
 
       const transcriptTitle = `TRANSCRIPTION${langLabel !== '—' ? '  ·  ' + langLabel : ''}`
 
+      // Full HTML document rendered off-screen for screenshot capture
       const html = `
         <div id="pdf-root" style="
           width:794px;background:#fff;color:#111827;padding:48px 52px;
@@ -177,6 +211,7 @@ function Analysis() {
         </div>
       `
 
+      // Inject the HTML off-screen, capture it, then remove it
       const container = document.createElement('div')
       container.style.cssText = 'position:absolute;left:-9999px;top:0;'
       container.innerHTML = html
@@ -186,6 +221,7 @@ function Analysis() {
       const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: '#ffffff' })
       document.body.removeChild(container)
 
+      // Tile the canvas across A4 pages (297mm tall) if the content overflows one page
       const A4_W = 210, A4_H = 297
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
       const imgW = A4_W
@@ -207,6 +243,10 @@ function Analysis() {
     }
   }
 
+  // ── Lookup maps for the sidebar ────────────────────────────
+  // Each map translates a raw API value into a display-ready object
+  // with a label, colour, and optional emoji/percentage.
+
   const EMOTION_MAP = {
     angry:   { emoji: '😠', label: 'Angry',   color: '#ef4444' },
     happy:   { emoji: '😊', label: 'Happy',   color: '#22c55e' },
@@ -221,6 +261,7 @@ function Analysis() {
     negative: { emoji: '😟', label: 'Negative', color: '#ef4444' },
   }
 
+  // pct drives the width of the vocal strength progress bar
   const AROUSAL_MAP = {
     strong:  { label: 'Strong',   color: '#f59e0b', pct: 100 },
     neutral: { label: 'Moderate', color: '#60a5fa', pct: 55  },
@@ -250,8 +291,10 @@ function Analysis() {
 
   if (!analysis) return <div className="an-loading"><p>Analysis not found</p></div>
 
+  // Destructure the behavioral signals data stored in hume_emotions
   const beh = analysis.hume_emotions || {}
 
+  // Resolve raw API values to their display objects (or null if unknown)
   const emotion    = EMOTION_MAP[beh.dominantEmotion?.toLowerCase()] || null
   const positivity = POSITIVITY_MAP[beh.dominantPositivity?.toLowerCase()] || null
   const arousal    = AROUSAL_MAP[beh.dominantArousal?.toLowerCase()] || null
@@ -266,15 +309,17 @@ function Analysis() {
   const genderEmoji = beh.detectedGender?.toLowerCase() === 'female' ? '👩'
     : beh.detectedGender?.toLowerCase() === 'male' ? '👨' : null
 
+  // Short date formatter for the header timestamp
   const fmt = (d) => new Date(d).toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })
 
+  // Placeholder shown when a sidebar metric has no data
   const NA = <span className="an-sb-na">—</span>
 
   return (
     <div className="an-page">
       <div className="an-outer">
 
-        {/* ── Header ── */}
+        {/* ── Page Header — back button + export button ── */}
         <div className="an-header">
           <div className="an-header-left">
             <button className="an-back-btn" onClick={() => navigate('/history')}>
@@ -290,13 +335,13 @@ function Analysis() {
           </button>
         </div>
 
-        {/* ── Two-column layout ── */}
+        {/* ── Two-column layout: main content + sidebar ── */}
         <div className="an-layout">
 
-          {/* ── LEFT: main content ── */}
+          {/* ── LEFT: main content panels ── */}
           <div className="an-main">
 
-            {/* Transcription */}
+            {/* Transcription card */}
             <section className="an-card">
               <div className="an-card-header">
                 <div className="an-card-icon">
@@ -312,7 +357,7 @@ function Analysis() {
               </div>
             </section>
 
-            {/* Primary Emotion */}
+            {/* Primary Emotion — AI response parsed to separate out <think> reasoning */}
             <section className="an-card">
               <div className="an-card-header">
                 <div className="an-card-icon">
@@ -336,7 +381,7 @@ function Analysis() {
               </div>
             </section>
 
-            {/* Detailed Analysis */}
+            {/* Detailed Analysis — collapsible to keep the page compact */}
             <section className="an-card">
               <button
                 className="an-expand-btn"
@@ -370,7 +415,7 @@ function Analysis() {
               )}
             </section>
 
-            {/* AI Chat */}
+            {/* AI Chat — collapsible; conversation history persists in the DB */}
             <section className="an-card">
               <button
                 className="an-expand-btn"
@@ -398,6 +443,7 @@ function Analysis() {
                     ) : (
                       messages.map((msg, i) => {
                         if (msg.role === 'assistant') {
+                          // Parse AI response to show reasoning block separately
                           const { thinking, answer } = parseAIResponse(msg.content)
                           return (
                             <div key={i} className="an-msg an-msg-assistant">
@@ -418,6 +464,7 @@ function Analysis() {
                         )
                       })
                     )}
+                    {/* Invisible anchor scrolled into view on new messages */}
                     <div ref={chatEndRef} />
                   </div>
                   <form className="an-chat-form" onSubmit={sendChatMessage}>
@@ -441,7 +488,8 @@ function Analysis() {
 
           </div>
 
-          {/* ── RIGHT: Voice Analysis Sidebar — always visible ── */}
+          {/* ── RIGHT: Voice Analysis Sidebar ── */}
+          {/* Always visible; shows all Behavioral Signals metrics grouped by category */}
           <aside className="an-sidebar">
             <div className="an-sb-header">
               <div className="an-sb-icon">
@@ -453,6 +501,7 @@ function Analysis() {
               </div>
             </div>
 
+            {/* Speaker section */}
             <div className="an-sb-section-label">Speaker</div>
             <div className="an-sb-rows">
 
@@ -473,6 +522,7 @@ function Analysis() {
                 <span className="an-sb-val">{beh.estimatedAge || NA}</span>
               </div>
 
+              {/* Speaker ID chip — clickable to open the rename/profile popup */}
               {beh.dominantSpeaker && (
                 <div
                   className="an-sb-row an-sb-row-clickable"
@@ -489,6 +539,7 @@ function Analysis() {
 
             </div>
 
+            {/* Emotion section */}
             <div className="an-sb-section-label">Emotion</div>
             <div className="an-sb-rows">
 
@@ -514,9 +565,11 @@ function Analysis() {
 
             </div>
 
+            {/* Vocal patterns section */}
             <div className="an-sb-section-label">Vocal Patterns</div>
             <div className="an-sb-rows">
 
+              {/* Vocal Strength — rendered as a labelled progress bar */}
               <div className="an-sb-row an-sb-row-col">
                 <div className="an-sb-row-inner">
                   <div className="an-sb-label"><Zap size={12} />Vocal Strength</div>
@@ -542,6 +595,7 @@ function Analysis() {
                 </span>
               </div>
 
+              {/* Hesitation — green when none detected, amber when detected */}
               <div className="an-sb-row">
                 <div className="an-sb-label"><PauseCircle size={12} />Hesitation</div>
                 <span
@@ -568,6 +622,7 @@ function Analysis() {
         </div>
       </div>
 
+      {/* Speaker rename/profile popup — shown when user clicks the Speaker ID chip */}
       {showSpeakerPopup && beh.dominantSpeaker && (
         <SpeakerPopup
           analysisId={parseInt(id)}
