@@ -603,7 +603,7 @@ Provide a helpful, insightful answer based on the analysis and voice profile dat
     const groq = getGroqClient()
     const completion = await groq.chat.completions.create({
       messages: [{ role: 'user', content: contextPrompt }],
-      model: 'qwen/qwen3-32b',
+      model: 'qwen/qwen3.8-27b',
       temperature: 0.7,
       max_tokens: 500
     })
