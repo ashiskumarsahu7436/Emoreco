@@ -492,7 +492,7 @@ Primary Emotion:`
     const groq = getGroqClient()
     const completion = await groq.chat.completions.create({
       messages: [{ role: 'user', content: prompt }],
-      model: 'qwen/qwen3-32b',
+      model: 'qwen/qwen3.8-27b',
       temperature: 0.7,
       max_tokens: 200
     })
@@ -544,7 +544,7 @@ Detailed Analysis:`
     const groq = getGroqClient()
     const completion = await groq.chat.completions.create({
       messages: [{ role: 'user', content: prompt }],
-      model: 'qwen/qwen3-32b',
+      model: 'qwen/qwen3.8-27b',
       temperature: 0.8,
       max_tokens: 800
     })
